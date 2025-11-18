@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>مقارنة رقم الإقامة بين ملفين - واجهة احترافية</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+body { font-family: 'Cairo', sans-serif; background: #f3f6fa; padding: 20px; }
+.container { background: #fff; border-radius: 20px; padding: 30px; box-shadow: 0 10px 30px rgba(0,0,0,0.1); }
+.result-box { margin-top: 20px; }
+.table-hover tbody tr:hover { background-color: #f1faff; }
+.count-badge { font-size: 16px; font-weight: bold; padding: 5px 10px; border-radius: 10px; background: #dbeafe; margin-left: 10px; }
+.toast-container { position: fixed; top: 20px; left: 50%; transform: translateX(-50%); z-index: 9999; }
+.accordion-button::after { filter: invert(1); }
+</style>
+</head>
+<body>
+
+<div class="container">
+    <h2 class="text-center mb-4">📊 مقارنة أرقام الإقامة بين ملفين Excel / CSV</h2>
+
+    <div class="mb-3">
+        <label>📁 الملف الأول</label>
+        <input type="file" id="file1" class="form-control" accept=".xlsx,.xls,.csv">
+        <select id="sheet1" class="form-select mt-2"></select>
+        <select id="column1" class="form-select mt-2"></select>
+    </div>
+
+    <div class="mb-3">
+        <label>📁 الملف الثاني</label>
+        <input type="file" id="file2" class="form-control" accept=".xlsx,.xls,.csv">
+        <select id="sheet2" class="form-select mt-2"></select>
+        <select id="column2" class="form-select mt-2"></select>
+    </div>
+
+    <div class="d-flex gap-2">
+        <button class="btn btn-primary" onclick="compare()">بدء المقارنة</button>
+        <button class="btn btn-success" onclick="downloadExcel()">📥 تحميل النتائج كـ Excel</button>
+    </div>
+
+    <div id="results" class="mt-4"></div>
+</div>
+
+<div class="toast-container" id="toast-container"></div>
+
+<script>
+let data1 = {}, data2 = {};
+let finalResults = {};
+
+function showToast(message, type='success') {
+    const toastDiv = document.createElement('div');
+    toastDiv.className = `toast align-items-center text-bg-${type} border-0 show`; 
+    toastDiv.setAttribute('role','alert');
+    toastDiv.innerHTML = `<div class='d-flex'><div class='toast-body'>${message}</div><button type='button' class='btn-close btn-close-white me-2 m-auto' data-bs-dismiss='toast'></button></div>`;
+    document.getElementById('toast-container').appendChild(toastDiv);
+    setTimeout(()=> toastDiv.remove(), 3000);
+}
+
+function setupFileInput(fileInputId, sheetSelectId, columnSelectId, store){
+    document.getElementById(fileInputId).addEventListener("change", function(e){
+        const file = e.target.files[0];
+        if(!file) return;
+        const reader = new FileReader();
+        reader.onload = function(evt){
+            const wb = XLSX.read(evt.target.result, { type:'binary' });
+            store.workbook = wb;
+            const sheetSelect = document.getElementById(sheetSelectId);
+            sheetSelect.innerHTML = '';
+            wb.SheetNames.forEach((name,index)=>{
+                const opt = document.createElement('option');
+                opt.value = index;
+                opt.text = name;
+                sheetSelect.appendChild(opt);
+            });
+            sheetSelect.onchange = function(){
+                const sheetName = wb.SheetNames[this.value];
+                const sheet = wb.Sheets[sheetName];
+                const range = XLSX.utils.decode_range(sheet["!ref"]);
+                const firstRow = [];
+                for(let c=range.s.c; c<=range.e.c; c++){
+                    const cell = sheet[XLSX.utils.encode_cell({r:range.s.r,c:c})];
+                    firstRow.push(cell ? cell.v : 'عمود '+(c+1));
+                }
+                const colSelect = document.getElementById(columnSelectId);
+                colSelect.innerHTML = '';
+                firstRow.forEach((col,i)=>{
+                    const opt = document.createElement('option');
+                    opt.value = i;
+                    opt.text = col;
+                    colSelect.appendChild(opt);
+                });
+            };
+            sheetSelect.onchange();
+            showToast('تم تحميل الملف بنجاح');
+        };
+        reader.readAsBinaryString(file);
+    });
+}
+
+setupFileInput('file1','sheet1','column1',data1);
+setupFileInput('file2','sheet2','column2',data2);
+
+function extractColumn(workbook, sheetIndex, colIndex){
+    const sheetName = workbook.SheetNames[sheetIndex];
+    const sheet = workbook.Sheets[sheetName];
+    const rows = XLSX.utils.sheet_to_json(sheet,{header:1});
+    const vals = rows
+        .map(r => r[colIndex])
+        .filter(v => v != null)
+        .map(v => v.toString().trim());
+    return [...new Set(vals)];
+}
+
+function compare(){
+    if(!data1.workbook || !data2.workbook){
+        showToast('⚠ يرجى تحميل كلا الملفين أولاً','warning');
+        return;
+    }
+    try{
+        const s1 = document.getElementById("sheet1").value;
+        const s2 = document.getElementById("sheet2").value;
+        const c1 = parseInt(document.getElementById("column1").value);
+        const c2 = parseInt(document.getElementById("column2").value);
+        const arr1 = extractColumn(data1.workbook,s1,c1);
+        const arr2 = extractColumn(data2.workbook,s2,c2);
+        const only1 = arr1.filter(x=>!arr2.includes(x));
+        const only2 = arr2.filter(x=>!arr1.includes(x));
+        const both = arr1.filter(x=>arr2.includes(x));
+        finalResults={only1,only2,both};
+        showResults();
+        showToast('تمت المقارنة بنجاح');
+    }catch(e){
+        showToast('حدث خطأ أثناء المقارنة','danger');
+        console.error(e);
+    }
+}
+
+function renderTable(title,data,id,rowClass){
+    const body = data.length > 0 
+        ? data.map(v=>`<tr class='${rowClass}'><td>${v}</td></tr>`).join('')
+        : `<tr><td>لا توجد بيانات</td></tr>`;
+    return `
+    <div class='result-box'>
+        <div class='accordion' id='accordion-${id}'>
+            <div class='accordion-item'>
+                <h2 class='accordion-header' id='heading-${id}'>
+                    <button class='accordion-button collapsed' type='button' data-bs-toggle='collapse' data-bs-target='#collapse-${id}' aria-expanded='false' aria-controls='collapse-${id}'>
+                        ${title} <span class='count-badge'>${data.length}</span>
+                    </button>
+                </h2>
+                <div id='collapse-${id}' class='accordion-collapse collapse'>
+                    <div class='accordion-body'>
+                        <input type='text' class='form-control mb-2' placeholder='بحث...' onkeyup="filterTable('${id}',this.value)">
+                        <button class='btn btn-secondary mb-2' onclick="copyTable('${id}')">📄 نسخ النتائج</button>
+                        <table class='table table-hover' id='${id}'>
+                            <thead class='table-dark'><tr><th>رقم الإقامة</th></tr></thead>
+                            <tbody>${body}</tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>`;
+}
+
+function showResults(){
+    const box = document.getElementById('results');
+    box.innerHTML='';
+    box.innerHTML += renderTable('❌ غير موجود في الملف الثاني',finalResults.only1,'t1','table-danger');
+    box.innerHTML += renderTable('❌ غير موجود في الملف الأول',finalResults.only2,'t2','table-danger');
+    box.innerHTML += renderTable('✔️ أرقام مشتركة',finalResults.both,'t3','table-success');
+}
+
+function filterTable(tableId,text){
+    text = text.toLowerCase();
+    const rows = document.querySelectorAll(`#${tableId} tbody tr`);
+    rows.forEach(r=>{
+        r.style.display = r.innerText.toLowerCase().includes(text)?'':'none';
+    });
+}
+
+function copyTable(tableId){
+    let rows = document.querySelectorAll(`#${tableId} tr`);
+    let text='';
+    rows.forEach(r=> text += [...r.children].map(td=>td.innerText).join(' | ') + '\n');
+    navigator.clipboard.writeText(text);
+    showToast('✔ تم نسخ النتائج');
+}
+
+function downloadExcel(){
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(finalResults.only1.map(x=>[x])),'الغير موجود في 2');
+    XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(finalResults.only2.map(x=>[x])),'الغير موجود في 1');
+    XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(finalResults.both.map(x=>[x])),'المشترك');
+    XLSX.writeFile(wb,'نتائج_المقارنة.xlsx');
+    showToast('✔ تم تنزيل الملف');
+}
+</script>
+
+</body>
+</html>
